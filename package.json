@@ -1,6 +1,6 @@
 {
   "name": "namu-agent",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A personal AI agent with a long-term memory in MongoDB, on Telegram and the terminal, with scheduled tasks, and worker agents (Namutgajis) on other machines over gori",
   "keywords": [
     "agent",
