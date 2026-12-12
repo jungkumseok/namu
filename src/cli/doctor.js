@@ -66,6 +66,10 @@ export async function doctor({ home, claude = false, log = console.log }) {
         ok(`MongoDB: replica set "${setName}"`);
       } catch (err) {
         bad(`MongoDB at ${redact(env[mongoVar])}: ${err.message}`);
+        if (err.steps) {
+          info('To fix it, on the machine running MongoDB:');
+          for (const step of err.steps) info(`  ${step}`);
+        }
       }
     }
 

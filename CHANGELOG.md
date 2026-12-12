@@ -25,5 +25,13 @@ The first release on npm, as `namu-agent`.
     restore a `scheduled_task`, `agent_context` or `agent_skill`. The tools refuse it in code with
     `NOT_IN_A_SCHEDULED_RUN` or `NOT_FROM_A_REPORT`. Removing one is still allowed.
   - The viewer listens on `127.0.0.1` by default instead of `0.0.0.0`.
+- **Moving one Namutgaji:** `namu uproot --namutgaji <name>` packs one Namutgaji (its definition,
+  certificate and memory), and `namu replant` adds it to another manager, with that manager's
+  prefix and a new certificate. `--name` picks another name; `--keep-name` keeps the old name,
+  certificate and gori registration. A manager now also finds a Namutgaji by a full name with
+  another manager's prefix.
+- **MongoDB help:** when MongoDB isn't a ready replica set, `namu setup` and `namu doctor` say
+  whether it's standalone, configured but not initiated, or initiated under another name or address,
+  and print the steps to fix it on that machine.
 - **Tests:** `npm test` runs the tests that don't need a model. Each starts its own throwaway
   MongoDB.

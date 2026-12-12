@@ -77,3 +77,49 @@ Then it:
 - **Start it.** `namu service install`, or `namu start <process>`.
 - **Delete the file when you're done.** Keep the uproot file and its passphrase as safe as the
   secrets inside.
+
+## Moving one Namutgaji
+
+To move a single Namutgaji to another manager, and leave Namu and both managers where they are,
+uproot just that one on the old manager's machine:
+
+```bash
+namu uproot --namutgaji haiku-poet
+```
+
+The name can be short (`haiku-poet`) or full (`pi.haiku-poet`). The encrypted file holds:
+- its definition: description, instructions, tools, and whether it was running
+- its certificate and key
+- its own database, its memory
+
+Then, on the machine of the manager it should join:
+
+```bash
+namu replant pi.haiku-poet-202612121200.uproot
+```
+
+It joins that manager with the manager's prefix: `pi.haiku-poet` becomes `aws.haiku-poet`. A gori
+name belongs to one certificate, so the new name gets a new certificate. Replant prints the commands
+that register it on the gori server, and the sentence to tell Namu instead if Namu is a gori admin.
+
+| Option | |
+|---|---|
+| `--name <name>` | Another name, such as `poet-two` (becomes `aws.poet-two`), or a full one with its own prefix. |
+| `--keep-name` | Keep `pi.haiku-poet` and its certificate, so its gori registration still holds and there's nothing to register. Its name no longer says which manager runs it. |
+| `--force` | Replace a database or certificate folder that's in the way. |
+
+Replant checks first, and changes nothing if:
+- the new manager already has a Namutgaji by that name
+- the new manager's tool catalog lacks one of its tools; add the entry to `NAMUTGAJI_CATALOG`, then
+  try again
+- its database or certificate folder exists, unless you give `--force`
+
+Neither manager's settings change. Afterwards:
+- **Remove it from the old manager.** Ask Namu to have the old manager remove it. That deletes its
+  definition and certificate there; its old database stays until you drop it. With `--keep-name`,
+  do this before starting it on the new manager: with one certificate, each copy's connection to
+  gori pushes the other's off.
+- **If it was renamed,** unregister the old name on the gori server (`gori unregister pi.haiku-poet`),
+  and tell Namu the new name, so its notes and scheduled tasks use it.
+- **Start it.** If it was running, it starts the next time the new manager starts
+  (`systemctl --user restart namu-manager`). Otherwise, ask Namu to have the manager spawn it.

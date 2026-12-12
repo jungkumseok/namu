@@ -1,14 +1,16 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { BSON, MongoClient } from 'mongodb';
+import { MongoClient } from 'mongodb';
+import { dumpDatabase } from './uproot-db.js';
 import { namuHome } from './home.js';
-import { DATA_DIRS, ENV_FILES, FILE_VAR, MIN_PASSPHRASE, askPassphrase, readEnvFile, walk, writeArchive } from './uproot-archive.js';
+import { DATA_DIRS, ENV_FILES, FILE_VAR, askNewPassphrase, readEnvFile, walk, writeArchive } from './uproot-archive.js';
 
 // Uproot: packs this Namu's state into one encrypted file, for replant.js to
 // restore on another machine.
 //
 //   namu uproot [--out namu.uproot]
+//   namu uproot --namutgaji <name> [--out <file>]    just one Namutgaji, see namutgaji-move.js
 //
 // It takes, from Namu's home folder (see home.js): .env and namutgaji.env; the certificate, key and
 // CA files their *_CERT, *_KEY and *_CA variables name; the viewer's and the
@@ -27,35 +29,26 @@ function argValue(name) {
   return i === -1 ? undefined : process.argv[i + 1];
 }
 
+// One Namutgaji on its own: see namutgaji-move.js.
+if (process.argv.includes('--namutgaji')) {
+  const name = argValue('--namutgaji');
+  if (!name || name.startsWith('--')) {
+    console.error('Usage: namu uproot --namutgaji <name> [--out <file>]');
+    process.exit(1);
+  }
+  const { uprootNamutgaji } = await import('./namutgaji-move.js');
+  try {
+    await uprootNamutgaji({ home: NAMU_DIR, name, out: argValue('--out') });
+    process.exit(0);
+  } catch (err) {
+    console.error(err.message);
+    process.exit(1);
+  }
+}
+
 const isInside = (absolute) => !path.relative(NAMU_DIR, absolute).startsWith('..') && !path.isAbsolute(path.relative(NAMU_DIR, absolute));
 const where = (absolute) => (isInside(absolute) ? path.relative(NAMU_DIR, absolute) : absolute);
 const modeOf = (file) => fs.statSync(file).mode & 0o777;
-
-async function dumpDatabase(client, name) {
-  const db = client.db(name);
-  const infos = (await db.listCollections({}, { nameOnly: false }).toArray()).filter(
-    (info) => info.type === 'collection' && !info.name.startsWith('system.'),
-  );
-  // One snapshot for the whole database, so its collections agree with each other.
-  const session = client.startSession({ snapshot: true });
-  try {
-    const collections = [];
-    for (const info of infos) {
-      const collection = db.collection(info.name);
-      const documents = await collection.find({}, { session }).toArray();
-      collections.push({
-        name: info.name,
-        options: BSON.EJSON.stringify(info.options ?? {}, { relaxed: false }),
-        indexes: BSON.EJSON.stringify(await collection.indexes(), { relaxed: false }),
-        count: documents.length,
-        documents: BSON.EJSON.stringify(documents, { relaxed: false }),
-      });
-    }
-    return { name, collections };
-  } finally {
-    await session.endSession();
-  }
-}
 
 async function dumpDatabases(envFile, uriVar, uri, pick) {
   const client = new MongoClient(uri);
@@ -123,15 +116,7 @@ if (payload.envFiles.length === 0) {
   process.exit(1);
 }
 
-const passphrase = await askPassphrase('Passphrase to encrypt it with: ');
-if (passphrase.length < MIN_PASSPHRASE) {
-  console.error(`Use a passphrase of at least ${MIN_PASSPHRASE} characters: the file holds your tokens, passwords and keys.`);
-  process.exit(1);
-}
-if (!process.env.NAMU_UPROOT_PASSPHRASE && (await askPassphrase('Again: ')) !== passphrase) {
-  console.error('The passphrases differ');
-  process.exit(1);
-}
+const passphrase = await askNewPassphrase();
 writeArchive(out, payload, passphrase);
 
 console.log(`\nUprooted ${NAMU_DIR} to ${out} (${(fs.statSync(out).size / 1024).toFixed(0)} KB, encrypted):`);

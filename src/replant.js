@@ -1,13 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { BSON, MongoClient } from 'mongodb';
+import { MongoClient } from 'mongodb';
 import { namuHome } from './home.js';
-import { askPassphrase, readArchive, readHeader, setEnvValue } from './uproot-archive.js';
+import { NAMUTGAJI_FORMAT, askPassphrase, readArchive, readHeader, setEnvValue } from './uproot-archive.js';
+import { databaseInUse, restoreDatabase } from './uproot-db.js';
 
 // Replant: restores a Namu from a file uproot.js made, into Namu's home folder and the
 // MongoDB its env files name.
 //
 //   namu replant <file> [--force] [--mongo-uri <uri>] [--namutgaji-mongo-uri <uri>]
+//   namu replant <file> [--name <name> | --keep-name] [--force]   one Namutgaji, into this
+//                                                       manager: see namutgaji-move.js
 //
 // It checks everything before it writes anything. Without --force it refuses to
 // overwrite an existing file or folder, or to restore into a database that
@@ -19,7 +22,6 @@ import { askPassphrase, readArchive, readHeader, setEnvValue } from './uproot-ar
 
 // Run by `namu uproot`/`namu replant`, which set NAMU_HOME.
 const NAMU_DIR = namuHome();
-const BATCH = 1000;
 const URI_FLAGS = { '.env': ['AGENT_MONGO_URI', '--mongo-uri'], 'namutgaji.env': ['NAMUTGAJI_MONGO_URI', '--namutgaji-mongo-uri'] };
 
 const flags = {};
@@ -27,27 +29,16 @@ const positional = [];
 for (const args = process.argv.slice(2); args.length > 0; ) {
   const arg = args.shift();
   if (arg === '--force') flags.force = true;
-  else if (arg === '--mongo-uri' || arg === '--namutgaji-mongo-uri') flags[arg] = args.shift();
+  else if (arg === '--mongo-uri' || arg === '--namutgaji-mongo-uri' || arg === '--name') flags[arg] = args.shift();
+  else if (arg === '--keep-name') flags.keepName = true;
   else positional.push(arg);
 }
 const flag = (name) => flags[name];
 const force = Boolean(flags.force);
 const [file] = positional;
 if (!file || positional.length > 1) {
-  console.error('Usage: namu replant <file> [--force] [--mongo-uri <uri>] [--namutgaji-mongo-uri <uri>]');
+  console.error('Usage: namu replant <file> [--force] [--mongo-uri <uri>] [--namutgaji-mongo-uri <uri>]\n       namu replant <file> [--name <name> | --keep-name] [--force]    for one Namutgaji');
   process.exit(1);
-}
-
-// MongoDB lists a text index's key as { _fts: 'text', _ftsx: 1 }, but creating
-// one takes the fields themselves, which its weights name.
-function indexKey(key, weights) {
-  if (!('_fts' in key)) return key;
-  const spec = {};
-  for (const [field, kind] of Object.entries(key)) {
-    if (field === '_fts') for (const text of Object.keys(weights ?? {})) spec[text] = 'text';
-    else if (field !== '_ftsx') spec[field] = kind;
-  }
-  return spec;
 }
 
 function fail(message) {
@@ -58,11 +49,24 @@ function fail(message) {
 let payload;
 try {
   const { header } = readHeader(file);
-  console.log(`Replanting a Namu uprooted at ${header.createdAt}, into ${NAMU_DIR}`);
+  const what = header.version === NAMUTGAJI_FORMAT ? 'one Namutgaji' : 'a Namu';
+  console.log(`Replanting ${what} uprooted at ${header.createdAt}, into ${NAMU_DIR}`);
   payload = readArchive(file, await askPassphrase('Passphrase: '));
 } catch (err) {
   fail(err.message);
 }
+
+if (payload.kind === 'namutgaji') {
+  if (flag('--mongo-uri') || flag('--namutgaji-mongo-uri')) fail('A single Namutgaji goes into the MongoDB this manager already uses: leave out --mongo-uri and --namutgaji-mongo-uri.');
+  const { replantNamutgaji } = await import('./namutgaji-move.js');
+  try {
+    await replantNamutgaji({ home: NAMU_DIR, payload, name: flag('--name'), keepName: Boolean(flags.keepName), force });
+    process.exit(0);
+  } catch (err) {
+    fail(err.message);
+  }
+}
+if (flag('--name') || flags.keepName) fail('--name and --keep-name are for a single Namutgaji, from "namu uproot --namutgaji"');
 
 // Where everything goes, and the env files as they'll be written.
 const envTexts = Object.fromEntries(payload.envFiles.map(({ name, text }) => [name, text]));
@@ -106,8 +110,7 @@ for (const db of payload.databases) {
     clients.set(uri, client);
   }
   const client = clients.get(uri);
-  const existing = await client.db(db.name).listCollections({}, { nameOnly: true }).toArray();
-  if (existing.length > 0) conflicts.push(`database ${db.name} isn't empty`);
+  if (await databaseInUse(client, db.name)) conflicts.push(`database ${db.name} isn't empty`);
   targets.push({ db, client });
 }
 
@@ -141,21 +144,11 @@ for (const { kind, item, target } of writes) {
 // Restore the databases.
 const restored = [];
 for (const { db, client } of targets) {
-  const target = client.db(db.name);
-  if (force) await target.dropDatabase();
-  for (const collection of db.collections) {
-    const options = BSON.EJSON.parse(collection.options, { relaxed: false });
-    await target.createCollection(collection.name, options);
-    const documents = BSON.EJSON.parse(collection.documents, { relaxed: false });
-    for (let i = 0; i < documents.length; i += BATCH) await target.collection(collection.name).insertMany(documents.slice(i, i + BATCH), { ordered: true });
-    for (const { key, name, v, ns, ...rest } of BSON.EJSON.parse(collection.indexes, { relaxed: false })) {
-      if (name === '_id_') continue;
-      await target.collection(collection.name).createIndex(indexKey(key, rest.weights), { name, ...rest });
-    }
-    const count = await target.collection(collection.name).countDocuments();
-    if (count !== collection.count) fail(`${db.name}.${collection.name} has ${count} documents, not ${collection.count}`);
+  try {
+    restored.push(await restoreDatabase(client, db, { replace: force }));
+  } catch (err) {
+    fail(err.message);
   }
-  restored.push(`${db.name} (${db.collections.map((c) => `${c.name} ${c.count}`).join(', ')})`);
 }
 for (const client of clients.values()) await client.close();
 

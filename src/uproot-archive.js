@@ -13,7 +13,10 @@ import zlib from 'node:zlib';
 // so changing the header breaks decryption too.
 
 const MAGIC = Buffer.from('NAMUROOT');
-const FORMAT_VERSION = 1;
+const FORMAT_VERSION = 2;
+// One Namutgaji moved on its own (namu uproot --namutgaji) is format 2, so an older
+// Namu, which would read it as a whole Namu, refuses it instead.
+export const NAMUTGAJI_FORMAT = 2;
 const SCRYPT = { N: 2 ** 17, r: 8, p: 1 };
 export const MIN_PASSPHRASE = 12;
 
@@ -27,13 +30,13 @@ function deriveKey(passphrase, salt, { N, r, p }) {
   return crypto.scryptSync(passphrase, salt, 32, { N, r, p, maxmem: 256 * 1024 * 1024 });
 }
 
-export function writeArchive(file, payload, passphrase) {
+export function writeArchive(file, payload, passphrase, { version = payload.kind === 'namutgaji' ? NAMUTGAJI_FORMAT : 1 } = {}) {
   const salt = crypto.randomBytes(16);
   const iv = crypto.randomBytes(12);
   const header = Buffer.from(
     JSON.stringify({
       format: 'namu-uproot',
-      version: FORMAT_VERSION,
+      version,
       createdAt: payload.createdAt,
       kdf: { name: 'scrypt', ...SCRYPT, salt: salt.toString('base64') },
       cipher: { name: 'aes-256-gcm', iv: iv.toString('base64') },
@@ -82,6 +85,21 @@ export function setEnvValue(text, key, value) {
   const line = `${key}=${/[\s#"'$]/.test(value) ? JSON.stringify(value) : value}`;
   const pattern = new RegExp(`^\\s*(export\\s+)?${key}\\s*=.*$`, 'm');
   return pattern.test(text) ? text.replace(pattern, line) : `${text.replace(/\n?$/, '\n')}${line}\n`;
+}
+
+// Asks twice for a passphrase to encrypt an archive with, and checks it's long
+// enough. Exits with a message if not.
+export async function askNewPassphrase() {
+  const passphrase = await askPassphrase('Passphrase to encrypt it with: ');
+  if (passphrase.length < MIN_PASSPHRASE) {
+    console.error(`Use a passphrase of at least ${MIN_PASSPHRASE} characters: the file holds tokens, passwords and keys.`);
+    process.exit(1);
+  }
+  if (!process.env.NAMU_UPROOT_PASSPHRASE && (await askPassphrase('Again: ')) !== passphrase) {
+    console.error('The passphrases differ');
+    process.exit(1);
+  }
+  return passphrase;
 }
 
 // Asks for a passphrase on the terminal without showing it, or takes it from

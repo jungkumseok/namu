@@ -28,8 +28,12 @@ Usage: namu <command> [--home <dir>]
                             one tiny request.
   uproot [--out <file>]     Pack this Namu (settings, certificates, data, databases) into one
                             encrypted file, to move it to another machine.
+  uproot --namutgaji <name> [--out <file>]
+                            Pack just one Namutgaji this manager made, to move it to another manager.
   replant <file> [--force] [--mongo-uri <uri>] [--namutgaji-mongo-uri <uri>]
                             Restore a Namu from that file into the home folder.
+                            For one Namutgaji: it joins this manager, renamed with this manager's
+                            prefix; --name <name> picks another name, --keep-name keeps the old one.
 
 The home folder holds the settings and data: --home, or NAMU_HOME, or ~/.namu.
 Docs: ${pkg.homepage ?? 'see the docs folder of the namu-agent package'}

@@ -14,20 +14,106 @@ const run = promisify(execFile);
 export const DEFAULT_MONGO_URI = 'mongodb://127.0.0.1:27017/?replicaSet=rs0';
 const DOCKER_MONGO = { container: 'namu-mongo', volume: 'namu-mongo-data', image: 'mongo:8' };
 
-// { setName } of a MongoDB server that is a replica set's primary, or throws.
-export async function checkMongo(uri, timeoutMs = 5000) {
+async function hello(uri, timeoutMs) {
   const { MongoClient } = await import('mongodb');
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: timeoutMs, connectTimeoutMS: timeoutMs });
   try {
     await client.connect();
-    const hello = await client.db('admin').command({ hello: 1 });
-    if (!hello.setName) {
-      throw new Error("it's reachable, but it isn't a replica set, which Namu needs for transactions");
-    }
-    return { setName: hello.setName };
+    return await client.db('admin').command({ hello: 1 });
   } finally {
     await client.close().catch(() => {});
   }
+}
+
+// The same server, connected to directly rather than as a replica set, or null
+// for URIs naming several hosts or a DNS seed list.
+function directUri(uri) {
+  if (!uri.startsWith('mongodb://')) return null;
+  try {
+    const url = new URL(uri);
+    if (url.host.includes(',')) return null;
+    url.searchParams.delete('replicaSet');
+    url.searchParams.set('directConnection', 'true');
+    return { uri: url.toString(), host: url.host.includes(':') ? url.host : `${url.host}:27017` };
+  } catch {
+    return null;
+  }
+}
+
+const mongoError = (message, steps) => Object.assign(new Error(message), { steps });
+
+// What to do on the MongoDB machine to make a standalone server a single-node
+// replica set, for an error's `steps`.
+export function replicaSetSteps({ setName = 'rs0', host = '127.0.0.1:27017', configured = false } = {}) {
+  const steps = [];
+  if (!configured) {
+    steps.push(
+      'In /etc/mongod.conf, add these lines (keep bindIp: 127.0.0.1, so only this machine can reach it):',
+      '  replication:',
+      `    replSetName: ${setName}`,
+      'Restart it:',
+      '  sudo systemctl restart mongod',
+    );
+  }
+  const port = host.split(':').pop();
+  const mongosh = port === '27017' ? 'mongosh --quiet' : `mongosh --quiet --port ${port}`;
+  steps.push(
+    'Make it a replica set, once, naming the address Namu connects to:',
+    `  ${mongosh} --eval 'rs.initiate({ _id: "${setName}", members: [{ _id: 0, host: "${host}" }] })'`,
+    'After a few seconds, this prints true:',
+    `  ${mongosh} --eval 'db.hello().isWritablePrimary'`,
+  );
+  return steps;
+}
+
+// Says why a server Namu reached can't be used, or returns null if it can.
+function explain(info, { host, setName }) {
+  if (info.setName) return null;
+  if (info.isreplicaset) {
+    return mongoError("it's set up for a replica set, but the replica set hasn't been started (initiated) yet", replicaSetSteps({ host, setName, configured: true }));
+  }
+  return mongoError("it's reachable, but it runs on its own (standalone), and Namu needs a replica set for transactions. One node is enough", replicaSetSteps({ host, setName }));
+}
+
+// { setName } of a MongoDB server that is a replica set's primary, or throws
+// an Error whose message says why. When it's something you fix on the MongoDB
+// machine, the error's `steps` are the lines to show for it.
+export async function checkMongo(uri, timeoutMs = 5000) {
+  const direct = directUri(uri);
+  let wanted = 'rs0';
+  try {
+    wanted = new URL(uri).searchParams.get('replicaSet') || wanted;
+  } catch {}
+  const where = { host: direct?.host ?? '127.0.0.1:27017', setName: wanted };
+
+  let info;
+  try {
+    info = await hello(uri, timeoutMs);
+  } catch (err) {
+    // Asking for a replica set hides why it failed: ask the server itself.
+    if (!direct) throw err;
+    let own;
+    try {
+      own = await hello(direct.uri, timeoutMs);
+    } catch {
+      throw err;
+    }
+    const problem = explain(own, where);
+    if (problem) throw problem;
+    if (own.setName !== wanted) {
+      throw mongoError(`it's a replica set named "${own.setName}", but the URI asks for "${wanted}". Use replicaSet=${own.setName} in the URI`);
+    }
+    if (!own.hosts?.includes(direct.host)) {
+      throw mongoError(
+        `it's replica set "${own.setName}", but its member is known as ${(own.hosts ?? []).join(', ') || 'another address'}, and Namu can't connect there. Rename the member to the address in the URI`,
+        [`  mongosh --quiet --port ${direct.host.split(':').pop()} --eval 'c = rs.conf(); c.members[0].host = "${direct.host}"; rs.reconfig(c, { force: true })'`],
+      );
+    }
+    throw err;
+  }
+  const problem = explain(info, where);
+  if (problem) throw problem;
+  return { setName: info.setName };
 }
 
 export async function hasCommand(command, args = ['--version']) {

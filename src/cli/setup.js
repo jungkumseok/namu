@@ -98,6 +98,10 @@ async function askMongo(p, current, { docker }) {
       return uri;
     } catch (err) {
       p.say(`  Can't use it: ${err.message}`);
+      if (err.steps) {
+        p.say('  To fix it, on the machine running MongoDB:');
+        for (const step of err.steps) p.say(`    ${step}`);
+      }
     }
     if (docker && uri === DEFAULT_MONGO_URI && (await p.confirm('Start MongoDB for Namu in Docker on this machine?', true))) {
       try {

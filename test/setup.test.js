@@ -136,7 +136,7 @@ child.stdout.on('data', (d) => (log += d));
 child.stderr.on('data', (d) => (log += d));
 for (let i = 0; i < 150 && !/connected to gori as vps1\.manager/.test(log); i++) await new Promise((resolve) => setTimeout(resolve, 100));
 child.kill('SIGTERM');
-await new Promise((resolve) => child.on('exit', resolve));
+if (child.exitCode === null && child.signalCode === null) await new Promise((resolve) => child.on('exit', resolve));
 assert.match(log, /connected to gori as vps1\.manager in network namu/, log);
 ok('namu start manager: runs from the home folder with its settings and connects to gori');
 
@@ -162,7 +162,7 @@ restarted.stdout.on('data', (d) => (log2 += d));
 restarted.stderr.on('data', (d) => (log2 += d));
 for (let i = 0; i < 300 && !/Started vps1\.helper/.test(log2); i++) await new Promise((resolve) => setTimeout(resolve, 100));
 restarted.kill('SIGTERM');
-await new Promise((resolve) => restarted.on('exit', resolve));
+if (restarted.exitCode === null && restarted.signalCode === null) await new Promise((resolve) => restarted.on('exit', resolve));
 assert.match(log2, /Started vps1\.helper: ready/, log2);
 ok('the manager starts the Namutgajis it defined as child processes, and they connect');
 

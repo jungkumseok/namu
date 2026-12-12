@@ -133,7 +133,7 @@ Give each machine its own Claude token or API key, so that you can revoke one wi
 | `namu service uninstall [names]`, `namu service status` | Remove the services, or show them. |
 | `namu logs <name> [-f]` | A service's log. |
 | `namu doctor [--claude]` | Check the settings and everything they point at: MongoDB, Telegram, gori and the services. It also prints the gori registration commands again. `--claude` sends Claude one tiny request. |
-| `namu uproot`, `namu replant <file>` | Move a Namu to another machine as one encrypted file. See [docs/uproot.md](docs/uproot.md). |
+| `namu uproot`, `namu replant <file>` | Move a Namu to another machine as one encrypted file. `namu uproot --namutgaji <name>` moves just one Namutgaji to another manager. See [docs/uproot.md](docs/uproot.md). |
 
 Everything lives in the **home folder**: `~/.namu`, or `NAMU_HOME`, or `--home <folder>`:
 

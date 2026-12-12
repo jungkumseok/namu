@@ -10,6 +10,18 @@ import { z } from 'zod';
 import { handle } from './mcp.js';
 import { loadCatalog } from './namutgaji-catalog.js';
 import { defaultDbName, Namutgaji } from './namutgaji.js';
+import {
+  CERT_DAYS,
+  CHILD_NAME_PATTERN,
+  certPrefix,
+  DEFINITION_TYPE,
+  definitionTypes,
+  fullName as fullNameOf,
+  MAX_CHILD_NAME,
+  MAX_PREFIX,
+  managerSettings,
+  validPrefix,
+} from './namutgaji-definitions.js';
 
 // The Namutgaji manager: a Namutgaji that defines other Namutgajis, and runs them
 // as child processes on this host (namutgaji-child.js). It has every tool in the
@@ -29,41 +41,14 @@ import { defaultDbName, Namutgaji } from './namutgaji.js';
 // Children get the same gori server, MongoDB server and callers, each with its
 // own certificate and database.
 
-const DEFINITION_TYPE = 'namutgaji_definition';
 const CHILD_SCRIPT = fileURLToPath(new URL('./namutgaji-child.js', import.meta.url));
-// For child names and the prefix. With the "." between them, a full name fits
-// gori's 64 characters.
-const CHILD_NAME_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const MAX_CHILD_NAME = 48;
-const MAX_PREFIX = 15;
 const SPAWN_WAIT_MS = 60_000;
 const STOP_WAIT_MS = 15_000;
-const CERT_DAYS = 3650;
 // What a child needs from this process's environment, and nothing else.
 const CHILD_ENV = /^(NAMUTGAJI_|AGENT_SMTP_|AGENT_EMAIL_|CLAUDE_|ANTHROPIC_|NODE_EXTRA_CA_CERTS$|PATH$|HOME$|USER$|TZ$|LANG$)/;
 
-// The definition type, whose tools can only be names from this catalog.
-const definitionTypes = (catalogNames) => [
-  {
-    name: DEFINITION_TYPE,
-    description: 'A Namutgaji this manager defined. Its content is { name, description, instructions, tools, fingerprint, enabled }.',
-    schema: {
-      type: 'object',
-      properties: {
-        name: { type: 'string', minLength: 1, maxLength: 64 },
-        description: { type: 'string', minLength: 1, maxLength: 4096 },
-        instructions: { type: 'string' },
-        tools: { type: 'array', items: { enum: catalogNames } },
-        fingerprint: { type: 'string', minLength: 64, maxLength: 64 },
-        enabled: { type: 'boolean' },
-      },
-      required: ['name', 'description', 'instructions', 'tools', 'fingerprint', 'enabled'],
-    },
-  },
-];
-
 const DEFINITION_NOTE =
-  'namutgaji_definition is a reserved entity type for the Namutgajis you have defined, with content {"name", "description", "instructions", "tools", "fingerprint", "enabled"}. name is its full gori name, with your prefix. enabled says whether it should be running, so it starts again when you restart. Create, start, stop and remove them only with define_namutgaji, spawn_namutgaji, stop_namutgaji and remove_namutgaji. To change a description, instructions or tools, use update_entity: it takes effect the next time it is spawned. Never change name or fingerprint.';
+  'namutgaji_definition is a reserved entity type for the Namutgajis you have defined, with content {"name", "description", "instructions", "tools", "fingerprint", "enabled"}. name is its full gori name, with your prefix, or with another manager\'s if it was moved here and kept its name. enabled says whether it should be running, so it starts again when you restart. Create, start, stop and remove them only with define_namutgaji, spawn_namutgaji, stop_namutgaji and remove_namutgaji. To change a description, instructions or tools, use update_entity: it takes effect the next time it is spawned. Never change name or fingerprint.';
 
 const instructionsFor = (prefix) => `You define, start and stop other Namutgajis for the agents that send you jobs.
 
@@ -107,7 +92,7 @@ class Children {
   }
 
   certPrefix(name) {
-    return path.join(this.#dataDir, name, name);
+    return certPrefix(this.#dataDir, name);
   }
 
   status(name) {
@@ -205,8 +190,8 @@ function setEnabled(tok, definition, enabled) {
 
 function managementTools({ catalog, children, callers, managerName, prefix, env }) {
   const networkOf = (namutgaji) => namutgaji.gori?.network ?? env.NAMUTGAJI_GORI_NETWORK ?? '<network>';
-  const fullName = (name) => (name.startsWith(`${prefix}.`) ? name : `${prefix}.${name}`);
-  const nameArg = z.string().min(1).describe(`Its name, with or without the "${prefix}." prefix.`);
+  const fullName = (name) => fullNameOf(prefix, name);
+  const nameArg = z.string().min(1).describe(`Its name, with or without the "${prefix}." prefix. One moved here from another manager may have that manager's prefix: give it in full.`);
   const catalogList = catalog.names.map((name) => `"${name}" (${catalog.entries[name].description})`).join(', ');
 
   return [
@@ -317,16 +302,16 @@ function managementTools({ catalog, children, callers, managerName, prefix, env 
 }
 
 const env = process.env;
-const prefix = env.NAMUTGAJI_CHILD_PREFIX ?? '';
-if (!CHILD_NAME_PATTERN.test(prefix) || prefix.length > MAX_PREFIX) {
+const settings = managerSettings(env);
+const { prefix } = settings;
+if (!validPrefix(prefix)) {
   console.error(
     `Set NAMUTGAJI_CHILD_PREFIX to a short name for this manager, such as "pi": up to ${MAX_PREFIX} lowercase letters, digits and single hyphens. Its Namutgajis are named with it, like "pi.haiku-poet", so every manager on a gori server needs a different one.`,
   );
   process.exit(1);
 }
-const name = env.NAMUTGAJI_NAME || `${prefix}.manager`;
+const { name, callers } = settings;
 const host = env.NAMUTGAJI_HOST_DESCRIPTION || `the host "${os.hostname()}"`;
-const callers = (env.NAMUTGAJI_CALLERS ?? '').split(',').map((caller) => caller.trim()).filter(Boolean);
 let catalog;
 try {
   catalog = await loadCatalog(env);
@@ -338,7 +323,7 @@ if (catalog.path) console.log(`Tool catalog: the built-in entries merged with ${
 for (const replaced of catalog.replaced) console.log(`Tool catalog: ${catalog.path} replaces the built-in "${replaced}"`);
 console.log(`Tool catalog entries: ${catalog.names.join(', ')}`);
 const everything = catalog.resolve(catalog.names);
-const children = new Children({ dataDir: path.resolve(env.NAMUTGAJI_MANAGER_DATA || 'namutgaji-data'), env, catalogPath: catalog.path });
+const children = new Children({ dataDir: settings.dataDir, env, catalogPath: catalog.path });
 
 const manager = new Namutgaji({
   name,
