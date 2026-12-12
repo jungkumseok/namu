@@ -1,0 +1,61 @@
+{
+  "name": "namu-agent",
+  "version": "0.1.0",
+  "description": "A personal AI agent with a long-term memory in MongoDB, on Telegram and the terminal, with scheduled tasks, and worker agents (Namutgajis) on other machines over gori",
+  "keywords": [
+    "agent",
+    "ai-agent",
+    "claude",
+    "claude-agent-sdk",
+    "telegram-bot",
+    "memory",
+    "multi-agent",
+    "gori"
+  ],
+  "license": "MIT",
+  "author": "Kumseok Jung",
+  "type": "module",
+  "bin": {
+    "namu": "bin/namu.js"
+  },
+  "exports": {
+    ".": "./src/index.js",
+    "./sdk": "./src/sdk.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin",
+    "src",
+    "docs",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/*.test.js",
+    "prepublishOnly": "npm test",
+    "repl": "node bin/namu.js --home . start repl",
+    "telegram": "node bin/namu.js --home . start telegram",
+    "tasks": "node bin/namu.js --home . start tasks",
+    "viewer": "node bin/namu.js --home . start viewer",
+    "namutgaji-manager": "node bin/namu.js --home . start manager",
+    "doctor": "node bin/namu.js --home . doctor",
+    "uproot": "node bin/namu.js --home . uproot",
+    "replant": "node bin/namu.js --home . replant"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.318",
+    "ajv": "^8.20.0",
+    "grammy": "^1.46.0",
+    "mongodb": "^7.8.0",
+    "nodemailer": "10.2.1",
+    "qrcode": "1.5.4",
+    "zod": "^4.6.7"
+  },
+  "optionalDependencies": {
+    "gori-server": "^0.1.0"
+  }
+}

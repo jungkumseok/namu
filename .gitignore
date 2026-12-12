@@ -1,0 +1,12 @@
+node_modules/
+# Settings, secrets and data of a Namu run from this folder (npm run ... uses --home .)
+.env
+.env.*
+namutgaji.env
+namutgaji.env.*
+*.pem
+certs/
+viewer-data/
+namutgaji-data/
+replanted/
+*.uproot
