@@ -176,7 +176,7 @@ in the environment to change that.
 ## Development
 
 ```bash
-git clone <this repository> && cd namu
+git clone https://github.com/jungkumseok/namu.git && cd namu
 npm install
 npm test             # needs mongod on the PATH for most tests; each test starts a throwaway one
 npm run repl         # these use ./ as the home folder: .env and namutgaji.env in the repository

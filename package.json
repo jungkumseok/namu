@@ -14,6 +14,14 @@
   ],
   "license": "MIT",
   "author": "Kumseok Jung",
+  "homepage": "https://github.com/jungkumseok/namu#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jungkumseok/namu.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jungkumseok/namu/issues"
+  },
   "type": "module",
   "bin": {
     "namu": "bin/namu.js"
